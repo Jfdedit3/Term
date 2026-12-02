@@ -73,3 +73,19 @@ JNIEXPORT jint JNICALL Java_com_jfdedit3_term_TerminalService_tryWaitPty(JNIEnv 
 JNIEXPORT void JNICALL Java_com_jfdedit3_term_TerminalService_forceStopPty(JNIEnv *e,jclass c,jint pid){
     if(pid>0){kill(-pid,SIGKILL);kill(pid,SIGKILL);}
 }
+
+JNIEXPORT jintArray JNICALL Java_com_jfdedit3_term_TerminalService_inheritedGroupIds(JNIEnv *e,jclass c){
+    int n=getgroups(0,NULL);
+    if(n<0||n>65536){fail(e,"Unable to read Android supplementary groups");return NULL;}
+    gid_t *groups=calloc((size_t)n+1,sizeof(gid_t));
+    jint *ids=calloc((size_t)n+1,sizeof(jint));
+    if(!groups||!ids){free(groups);free(ids);fail(e,"Unable to allocate group IDs");return NULL;}
+    int got=n?getgroups(n,groups):0;
+    if(got<0){free(groups);free(ids);fail(e,"Unable to read Android supplementary groups");return NULL;}
+    ids[0]=(jint)getgid();
+    for(int i=0;i<got;i++)ids[i+1]=(jint)groups[i];
+    jintArray result=(*e)->NewIntArray(e,got+1);
+    if(result)(*e)->SetIntArrayRegion(e,result,0,got+1,ids);
+    free(groups);free(ids);
+    return result;
+}

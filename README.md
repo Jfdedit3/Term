@@ -33,3 +33,5 @@ Version 1.0.6: up to eight independent PTY sessions sharing one Ubuntu installat
 Version 1.0.7: automatic recovery of interrupted dpkg configurations and broken package dependencies before default package installation. APT waits up to 60 seconds for package locks; lock files are never manually deleted. Bootstrap can retry when its owning session exits. Includes multi-session UI from 1.0.6.
 
 Version 1.0.8: explicitly align APK before signing, validate signed APK alignment and ZIP integrity, compare APK signing certificate and package identity against the published v1.0.5 release, and require a higher version code before publishing. CI fails rather than publishing an incompatible update. This checks the published baseline, not a separately installed APK with a different certificate.
+
+Version 1.0.9: synchronize missing Android primary and supplementary GIDs into Ubuntu's /etc/group before starting any terminal. Preserve existing group names, memberships and permissions. This avoids login-shell warnings without hiding stderr or changing Android permissions. Applies to existing installations as well as fresh ones.

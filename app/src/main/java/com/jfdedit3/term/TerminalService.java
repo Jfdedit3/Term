@@ -15,6 +15,7 @@ public final class TerminalService extends Service {
     private static native void stopPty(int pid);
     private static native void forceStopPty(int pid);
     private static native int tryWaitPty(int pid);
+    private static native int[] inheritedGroupIds() throws IOException;
     static final String STOP="com.jfdedit3.term.STOP";
     static final String RESTART="com.jfdedit3.term.RESTART";
     static final String NEW="com.jfdedit3.term.NEW";
@@ -204,6 +205,8 @@ public final class TerminalService extends Service {
             if(t.stop||destroyed)throw new InterruptedIOException("Session arrêtée");
             if(preparedRoot==null){
                 File root=new Rootfs(this).install(v->state(t,v),()->destroyed||t.stop);
+                try{GuestGroups.sync(root,inheritedGroupIds());}
+                catch(Exception e){android.util.Log.w("Term","Unable to register Android group names in Ubuntu",e);}
                 installUpdateCommand(root);
                 preparedRoot=root;
             }

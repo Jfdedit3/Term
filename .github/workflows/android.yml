@@ -90,12 +90,53 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s' "$TERM_KEYSTORE_BASE64" | base64 --decode > "$key"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$signer" sign --ks "$key" --ks-key-alias "$TERM_KEY_ALIAS" --ks-pass env:TERM_KEYSTORE_PASSWORD --key-pass env:TERM_KEY_PASSWORD --out app/build/outputs/apk/debug/Term-signed.apk app/build/outputs/apk/debug/app-debug.apk
+          align="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          "$align" -P 16 -f 4 app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Term-aligned.apk"
+          "$signer" sign --ks "$key" --ks-key-alias "$TERM_KEY_ALIAS" --ks-pass env:TERM_KEYSTORE_PASSWORD --key-pass env:TERM_KEY_PASSWORD --out app/build/outputs/apk/debug/Term-signed.apk "$RUNNER_TEMP/Term-aligned.apk"
           "$signer" verify --verbose --print-certs app/build/outputs/apk/debug/Term-signed.apk
+          "$align" -c -P 16 -v 4 app/build/outputs/apk/debug/Term-signed.apk
+      - name: Validate update compatibility with published v1.0.5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          apk=app/build/outputs/apk/debug/Term-signed.apk
+          mkdir -p "$RUNNER_TEMP/term-baseline"
+          gh release download v1.0.5 --pattern Term-arm64.apk --dir "$RUNNER_TEMP/term-baseline" --clobber
+          previous="$RUNNER_TEMP/term-baseline/Term-arm64.apk"
+          "$sdk/apksigner" verify --print-certs "$previous" > "$RUNNER_TEMP/old-cert.txt"
+          "$sdk/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/new-cert.txt"
+          grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/old-cert.txt" | sort > "$RUNNER_TEMP/old-sha.txt"
+          grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/new-cert.txt" | sort > "$RUNNER_TEMP/new-sha.txt"
+          if ! diff -u "$RUNNER_TEMP/old-sha.txt" "$RUNNER_TEMP/new-sha.txt"; then
+            echo "::error::Signing certificate differs from Term v1.0.5. Restore the original signing secrets; do not uninstall."
+            exit 1
+          fi
+          "$sdk/aapt" dump badging "$previous" > "$RUNNER_TEMP/old-badging.txt"
+          "$sdk/aapt" dump badging "$apk" > "$RUNNER_TEMP/new-badging.txt"
+          python3 - <<'PY'
+          import pathlib, os, re, zipfile
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          def pkg(path):
+              text=path.read_text()
+              m=re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'",text)
+              assert m, 'Missing package metadata'
+              assert "arm64-v8a" in text, 'Missing ARM64 ABI'
+              return m.group(1),int(m.group(2)),m.group(3)
+          old=pkg(root/'old-badging.txt')
+          new=pkg(root/'new-badging.txt')
+          assert old[0]==new[0]=='com.jfdedit3.term', (old,new)
+          assert new[1]>old[1], (old,new)
+          print('Update metadata verified:',old,'->',new)
+          with zipfile.ZipFile('app/build/outputs/apk/debug/Term-signed.apk') as z:
+              assert z.testzip() is None,'Corrupt APK entry'
+          PY
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Term-1.0.7-arm64
+          name: Term-1.0.8-arm64
           path: app/build/outputs/apk/debug/Term-signed.apk
           if-no-files-found: error
       - name: Upload upstream source and checksums

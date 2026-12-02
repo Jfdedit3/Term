@@ -20,7 +20,9 @@ public final class MainActivity extends Activity {
     private LinearLayout tabBar;
     private volatile TerminalService service;
     private boolean bound,ready,destroyed,attached,resumed,permissionRequested;
-    private File pendingUpdate;
+    private File pendingUpdate, pendingLogSave;
+    private boolean exportingLogs;
+    private static final int SAVE_LOG_ZIP=301;
     private volatile int cols=80,rows=24;
     private final TerminalService.Listener listener=new TerminalService.Listener(){
         public void state(String s){MainActivity.this.state(s);}
@@ -82,10 +84,11 @@ public final class MainActivity extends Activity {
     private Button btn(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(12);b.setMinWidth(dp(46));b.setMinimumWidth(dp(46));b.setPadding(dp(6),0,dp(6),0);b.setOnClickListener(v->action.run());return b;}
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        if(b!=null){String path=b.getString("pendingLogSave");if(path!=null)pendingLogSave=new File(path);}
         getWindow().setStatusBarColor(Color.rgb(16,20,25));
         getWindow().setNavigationBarColor(Color.rgb(16,20,25));
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(Color.rgb(16,20,25));
-        TextView title=new TextView(this);title.setText("Term  /  Ubuntu ARM64");title.setTextSize(20);title.setTextColor(0xffe4edf3);title.setPadding(dp(12),dp(10),dp(12),dp(4));root.addView(title);
+        TextView title=new TextView(this);title.setText("Term  /  Ubuntu ARM64");title.setTextSize(20);title.setTextColor(0xffe4edf3);title.setPadding(dp(12),dp(10),dp(12),dp(4));LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(btn("Logs ZIP",()->exportLogs()));root.addView(header);
         LinearLayout sessions=new LinearLayout(this);sessions.addView(btn("☰",()->sessionMenu()));sessions.addView(btn("+",()->command(TerminalService.NEW)));
         HorizontalScrollView tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabBar=new LinearLayout(this);tabScroll.addView(tabBar);sessions.addView(tabScroll,new LinearLayout.LayoutParams(0,-2,1));root.addView(sessions);
         status=new TextView(this);status.setText("Initialisation…");status.setTextColor(0xff74d7b0);status.setPadding(dp(12),0,dp(12),dp(6));root.addView(status);
@@ -112,6 +115,70 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void input(String value){TerminalService s=service;if(s!=null)s.input(value);}
         @JavascriptInterface public void resize(int c,int r){cols=c;rows=r;runOnUiThread(()->{TerminalService s=service;if(s!=null)s.resize(c,r);});}
     }
+    private void exportLogs(){
+        if(exportingLogs)return;
+        CheckBox include=new CheckBox(this);
+        include.setText("Inclure la sortie des terminaux et les logs APT (peut contenir des données privées)");
+        include.setChecked(false);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(1);content.setPadding(dp(20),dp(8),dp(20),dp(8));
+        TextView explanation=new TextView(this);explanation.setText("Créer un ZIP local des diagnostics Term, erreurs Java, états des sessions et informations Android. Aucun envoi automatique.");
+        content.addView(explanation);content.addView(include);
+        new android.app.AlertDialog.Builder(this).setTitle("Exporter les logs").setView(content)
+            .setNegativeButton("Annuler",null).setPositiveButton("Créer ZIP",(d,w)->{
+                boolean full=include.isChecked();
+                TerminalService s=service;
+                java.util.Map<String,byte[]> output=full&&s!=null?s.diagnosticOutput():java.util.Collections.emptyMap();
+                String summary=s==null?"Terminal service unavailable\n":s.diagnosticSummary();
+                exportingLogs=true;
+                Toast.makeText(this,"Création du ZIP…",Toast.LENGTH_SHORT).show();
+                Context app=getApplicationContext();
+                DiagnosticLog.IO.execute(()->{
+                    try{
+                        File zip=DiagnosticLog.export(app,output,summary,full);
+                        runOnUiThread(()->{exportingLogs=false;if(!destroyed)showLogOptions(zip);});
+                    }catch(Exception e){
+                        DiagnosticLog.error(app,"ZIP export failed",e);
+                        runOnUiThread(()->{exportingLogs=false;if(!destroyed)Toast.makeText(this,"Erreur ZIP : "+e.getMessage(),Toast.LENGTH_LONG).show();});
+                    }
+                });
+            }).show();
+    }
+    private void showLogOptions(File zip){
+        new android.app.AlertDialog.Builder(this).setTitle("ZIP prêt")
+            .setMessage(zip.getName()+"\nVérifie le contenu avant de le partager.")
+            .setNegativeButton("Fermer",null)
+            .setNeutralButton("Enregistrer",(d,w)->{
+                pendingLogSave=zip;
+                android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                intent.setType("application/zip");intent.putExtra(android.content.Intent.EXTRA_TITLE,zip.getName());
+                try{startActivityForResult(intent,SAVE_LOG_ZIP);}catch(Exception e){pendingLogSave=null;Toast.makeText(this,e.toString(),Toast.LENGTH_LONG).show();}
+            })
+            .setPositiveButton("Partager",(d,w)->{
+                try{
+                    android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".updates",zip);
+                    android.content.Intent share=new android.content.Intent(android.content.Intent.ACTION_SEND);
+                    share.setType("application/zip");share.putExtra(android.content.Intent.EXTRA_STREAM,uri);
+                    share.setClipData(android.content.ClipData.newRawUri("Term logs",uri));
+                    share.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(android.content.Intent.createChooser(share,"Partager les logs Term"));
+                }catch(Exception e){Toast.makeText(this,e.toString(),Toast.LENGTH_LONG).show();}
+            }).show();
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,android.content.Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=SAVE_LOG_ZIP)return;
+        File zip=pendingLogSave;pendingLogSave=null;
+        if(resultCode!=RESULT_OK||zip==null||data==null||data.getData()==null)return;
+        android.net.Uri destination=data.getData();Context app=getApplicationContext();
+        DiagnosticLog.IO.execute(()->{
+            try(InputStream in=new FileInputStream(zip);OutputStream out=app.getContentResolver().openOutputStream(destination,"w")){
+                if(out==null)throw new IOException("Cannot open destination");
+                byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                runOnUiThread(()->{if(!destroyed)Toast.makeText(this,"ZIP enregistré",Toast.LENGTH_SHORT).show();});
+            }catch(Exception e){runOnUiThread(()->{if(!destroyed)Toast.makeText(this,"Erreur : "+e.getMessage(),Toast.LENGTH_LONG).show();});}
+        });
+    }
     private void offerUpdate(){
         if(!resumed||pendingUpdate==null||destroyed)return;
         if(!getPackageManager().canRequestPackageInstalls()){
@@ -135,6 +202,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();resumed=true;offerUpdate();}
     @Override protected void onPause(){resumed=false;super.onPause();}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(pendingLogSave!=null)out.putString("pendingLogSave",pendingLogSave.getAbsolutePath());}
     @Override public void onDestroy(){
         destroyed=true;TerminalService s=service;if(s!=null)s.detach(listener);
         if(bound)unbindService(connection);

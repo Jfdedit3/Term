@@ -75,6 +75,7 @@ public final class TerminalService extends Service {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService workers=Executors.newCachedThreadPool(),updates=Executors.newSingleThreadExecutor();
     private final LinkedHashMap<Integer,Tab> tabs=new LinkedHashMap<>();
+    private final LinkedHashMap<String,byte[]> closedOutput=new LinkedHashMap<>();
     private final Object rootLock=new Object();
     private File preparedRoot;
     private boolean bootstrapClaimed;
@@ -166,11 +167,15 @@ public final class TerminalService extends Service {
         replay();start(t);changed();
     }
     private void remove(Tab t){
+        closedOutput.put("terminal/closed-"+t.id+".log",snapshot(t));
+        while(closedOutput.size()>4)closedOutput.remove(closedOutput.keySet().iterator().next());
+        DiagnosticLog.event(this,"Session "+t.id+" closed");
         tabs.remove(t.id);t.writer.shutdownNow();
         if(active==t){active=null;for(Tab other:tabs.values())active=other;replay();}
         changed();idleCheck();
     }
     private void state(Tab t,String value){
+        DiagnosticLog.event(this,"Session "+t.id+": "+value);
         main.post(()->{if(destroyed||tabs.get(t.id)!=t)return;t.status=value;if(active==t&&listener!=null)listener.state(value);changed();});
     }
     private void print(Tab t,byte[] b,int n){
@@ -206,7 +211,7 @@ public final class TerminalService extends Service {
             if(preparedRoot==null){
                 File root=new Rootfs(this).install(v->state(t,v),()->destroyed||t.stop);
                 try{GuestGroups.sync(root,inheritedGroupIds());}
-                catch(Exception e){android.util.Log.w("Term","Unable to register Android group names in Ubuntu",e);}
+                catch(Exception e){android.util.Log.w("Term","Unable to register Android group names in Ubuntu",e);DiagnosticLog.error(this,"Group sync failed",e);}
                 installUpdateCommand(root);
                 preparedRoot=root;
             }
@@ -236,7 +241,7 @@ public final class TerminalService extends Service {
                 while(true){
                     if(destroyed||tab.stop){
                         if(!hup){stopPty(current.pid);hup=true;}
-                        if(!killed&&(destroyed||SystemClock.elapsedRealtime()>=tab.deadline)){forceStopPty(current.pid);killed=true;}
+                        if(!killed&&(destroyed||SystemClock.elapsedRealtime()>=tab.deadline)){DiagnosticLog.event(this,"Session "+tab.id+": forced PRoot stop");forceStopPty(current.pid);killed=true;}
                     }
                     if(!eof){
                         poll.revents=0;
@@ -254,7 +259,7 @@ public final class TerminalService extends Service {
                 }
                 print(tab,"\r\n[Session terminée : "+code+"]\r\n");state(tab,"Session terminée ("+code+")");
             }catch(Exception e){
-                if(!tab.stop&&!destroyed){state(tab,"Erreur : "+e.getMessage());print(tab,"\r\n[Erreur] "+e+"\r\n");android.util.Log.e("Term","Session failed",e);}
+                if(!tab.stop&&!destroyed){state(tab,"Erreur : "+e.getMessage());print(tab,"\r\n[Erreur] "+e+"\r\n");android.util.Log.e("Term","Session failed",e);DiagnosticLog.error(this,"Session "+tab.id+" failed",e);}
             }finally{
                 if(current!=null){
                     if(!reaped){forceStopPty(current.pid);while(tryWaitPty(current.pid)==-2)SystemClock.sleep(50);}
@@ -271,15 +276,36 @@ public final class TerminalService extends Service {
             }
         });
     }
+    private static byte[] snapshot(Tab t){
+        ByteArrayOutputStream out=new ByteArrayOutputStream(t.historyBytes);
+        for(byte[] b:t.history)out.write(b,0,b.length);
+        return out.toByteArray();
+    }
+    Map<String,byte[]> diagnosticOutput(){
+        Map<String,byte[]> result=new LinkedHashMap<>(closedOutput);
+        for(Tab t:tabs.values())result.put("terminal/session-"+t.id+".log",snapshot(t));
+        return result;
+    }
+    String diagnosticSummary(){
+        StringBuilder text=new StringBuilder("Active tab: "+activeId()+"\n");
+        for(Tab t:tabs.values()){
+            Session session=t.session;
+            text.append("Session ").append(t.id).append(" | ").append(t.status)
+                .append(" | running=").append(t.running).append(" | stopRequested=").append(t.stop)
+                .append(" | pid=").append(session==null?"none":String.valueOf(session.pid))
+                .append(" | size=").append(t.cols).append('x').append(t.rows).append('\n');
+        }
+        return text.toString();
+    }
     void requestUpdate(){
         if(destroyed||updating)return;
-        updating=true;ensureForeground();Tab target=active;
+        updating=true;ensureForeground();Tab target=active;DiagnosticLog.event(this,"Update check started");
         print(target,"\r\n[upd] Recherche de la dernière release GitHub…\r\n");
         updates.execute(()->{
             try{
                 File apk=ReleaseUpdater.download(this,v->print(target,v));
                 main.post(()->{if(destroyed)return;updating=false;if(apk!=null){pendingApk=apk;print(target,"\r\n[upd] APK vérifié. Confirmez l'installation Android.\r\n");if(listener!=null)listener.updateReady(apk);}idleCheck();});
-            }catch(Exception e){main.post(()->{updating=false;print(target,"\r\n[upd] Erreur : "+e.getMessage()+"\r\n");idleCheck();});}
+            }catch(Exception e){DiagnosticLog.error(this,"Update failed",e);main.post(()->{updating=false;print(target,"\r\n[upd] Erreur : "+e.getMessage()+"\r\n");idleCheck();});}
         });
     }
     void consumedUpdate(File apk){if(apk.equals(pendingApk))pendingApk=null;}

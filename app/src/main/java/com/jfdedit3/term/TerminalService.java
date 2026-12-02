@@ -19,7 +19,12 @@ public final class TerminalService extends Service {
     private static final String CHANNEL="ubuntu_session";
     private static final int NOTICE=101, HISTORY_LIMIT=512*1024;
     private static final String BOOTSTRAP =
-        "if [ ! -f /root/.term-default-packages-v1 ]; then\n"+
+        "cd /root || cd / || true\n"+
+        "printf '\\n[Term] Verification du moteur Linux...\\n'\n"+
+        "if pwd -P >/dev/null && stat /root /etc >/dev/null && /usr/bin/gpgv --version >/dev/null 2>&1; then\n"+
+        "  printf '[Term] Acces fichiers et GPG : OK\\n'\n"+
+        "  printf 'APT::Sandbox::User \"root\";\\n' > /etc/apt/apt.conf.d/99term-sandbox\n"+
+        "  if [ ! -f /root/.term-default-packages-v1 ] || ! command -v curl >/dev/null; then\n"+
         "  printf '\\n[Term] Installation des outils Ubuntu (connexion Internet requise)...\\n'\n"+
         "  export DEBIAN_FRONTEND=noninteractive\n"+
         "  if apt-get -o APT::Sandbox::User=root -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update &&\n"+
@@ -30,6 +35,10 @@ public final class TerminalService extends Service {
         "    printf '\\n[Term] Installation incomplete. Reessai au prochain demarrage de la session.\\n'\n"+
         "  fi\n"+
         "  unset DEBIAN_FRONTEND\n"+
+        "  fi\n"+
+        "else\n"+
+        "  printf '[Term] Echec du diagnostic PRoot. APT non lance. Envoyez les erreurs ci-dessus.\\n'\n"+
+        "  pwd -P; stat /root /etc; /usr/bin/gpgv --version\n"+
         "fi\n"+
         "exec /bin/bash --login -i\n";
     interface Listener { void state(String value); void output(byte[] bytes); }
@@ -136,8 +145,8 @@ public final class TerminalService extends Service {
                 if(destroyed||stopRequested)return;
                 String lib=getApplicationInfo().nativeLibraryDir;
                 File tmp=new File(getFilesDir(),"proot-tmp");if(!tmp.isDirectory()&&!tmp.mkdirs())throw new IOException("PRoot tmp unavailable");
-                String[] args={lib+"/libproot.so","--kill-on-exit","--link2symlink","-0","-r",root.getAbsolutePath(),"-b","/dev","-b","/proc","-b","/sys","-w","/root","/usr/bin/env","-i","HOME=/root","USER=root","LOGNAME=root","SHELL=/bin/bash","TERM=xterm-256color","LANG=C.UTF-8","PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","/bin/bash","-c",BOOTSTRAP};
-                String[] env={"PATH=/system/bin","HOME="+getFilesDir(),"TMPDIR="+tmp,"PROOT_TMP_DIR="+tmp,"PROOT_LOADER="+lib+"/libproot_loader.so","PROOT_LOADER_32="+lib+"/libproot_loader32.so","PROOT_NO_SECCOMP=1","TERM=xterm-256color","LANG=C.UTF-8"};
+                String[] args={lib+"/libproot.so","--kill-on-exit","--link2symlink","-0","-r",root.getAbsolutePath(),"-b","/dev","-b","/proc","-b","/sys","-w","/root","/usr/bin/env","-i","HOME=/root","USER=root","LOGNAME=root","SHELL=/bin/bash","TERM=xterm-256color","LANG=C.UTF-8","GLIBC_TUNABLES=glibc.pthread.rseq=0","PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","/bin/bash","-c",BOOTSTRAP};
+                String[] env={"PATH=/system/bin","HOME="+getFilesDir(),"TMPDIR="+tmp,"PROOT_TMP_DIR="+tmp,"PROOT_LOADER="+lib+"/libproot_loader.so","PROOT_LOADER_32="+lib+"/libproot_loader32.so","TERM=xterm-256color","LANG=C.UTF-8"};
                 current=new Session(spawn(args,env,cols,rows));session=current;
                 if(destroyed||stopRequested)stopPty(current.pid);
                 state("Ubuntu 24.04 LTS · ARM64 · PRoot");

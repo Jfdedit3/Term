@@ -26,18 +26,20 @@ public final class TerminalService extends Service {
         "if pwd -P >/dev/null && stat /root /etc >/dev/null && /usr/bin/gpgv --version >/dev/null 2>&1; then\n"+
         "  printf '[Term] Acces fichiers et GPG : OK\\n'\n"+
         "  printf 'APT::Sandbox::User \"root\";\\n' > /etc/apt/apt.conf.d/99term-sandbox\n"+
-        "  if [ ! -f /root/.term-default-packages-v1 ] || ! command -v curl >/dev/null; then\n"+
-        "  printf '\\n[Term] Installation des outils Ubuntu (connexion Internet requise)...\\n'\n"+
         "  export DEBIAN_FRONTEND=noninteractive\n"+
-        "  if apt-get -o APT::Sandbox::User=root -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update &&\n"+
-        "     apt-get -o APT::Sandbox::User=root -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends curl wget git unzip zip ca-certificates nano python3 nodejs npm; then\n"+
-        "    touch /root/.term-default-packages-v1\n"+
-        "    printf '\\n[Term] Outils essentiels installes.\\n'\n"+
-        "  else\n"+
-        "    printf '\\n[Term] Installation incomplete. Reessai au prochain demarrage de la session.\\n'\n"+
+        "  term_apt() { apt-get -o APT::Sandbox::User=root -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60 \"$@\"; }\n"+
+        "  if [ ! -f /root/.term-default-packages-v1 ] || ! command -v curl >/dev/null || [ -n \"$(dpkg --audit 2>&1)\" ]; then\n"+
+        "    printf '\\n[Term] Verification et reparation des paquets...\\n'\n"+
+        "    if term_apt update && { dpkg --configure -a || { term_apt -f install -y && dpkg --configure -a; }; } && term_apt -f install -y && term_apt install -y --no-install-recommends curl wget git unzip zip ca-certificates nano python3 nodejs npm && dpkg --configure -a; then\n"+
+        "      touch /root/.term-default-packages-v1\n"+
+        "      printf '\\n[Term] Outils essentiels installes et paquets repares.\\n'\n"+
+        "    else\n"+
+        "      rm -f /root/.term-default-packages-v1\n"+
+        "      printf '\\n[Term] Reparation incomplete. Reessai au prochain demarrage de Term.\\n'\n"+
+        "    fi\n"+
         "  fi\n"+
         "  unset DEBIAN_FRONTEND\n"+
-        "  fi\n"+
+        "  unset -f term_apt\n"+
         "else\n"+
         "  printf '[Term] Echec du diagnostic PRoot. APT non lance. Envoyez les erreurs ci-dessus.\\n'\n"+
         "  pwd -P; stat /root /etc; /usr/bin/gpgv --version\n"+
@@ -255,7 +257,7 @@ public final class TerminalService extends Service {
                     if(!reaped){forceStopPty(current.pid);while(tryWaitPty(current.pid)==-2)SystemClock.sleep(50);}
                     tab.session=null;current.close();
                 }
-                if(bootstrap&&current==null){synchronized(rootLock){bootstrapClaimed=false;}}
+                if(bootstrap){synchronized(rootLock){bootstrapClaimed=false;}}
                 main.post(()->{
                     tab.running=false;if(destroyed)return;
                     if(tab.close){remove(tab);return;}

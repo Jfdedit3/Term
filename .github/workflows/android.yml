@@ -9,6 +9,21 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      - name: Check signing secrets before build
+        env:
+          TERM_KEYSTORE_BASE64: ${{ secrets.TERM_KEYSTORE_BASE64 }}
+          TERM_KEYSTORE_PASSWORD: ${{ secrets.TERM_KEYSTORE_PASSWORD }}
+          TERM_KEY_ALIAS: ${{ secrets.TERM_KEY_ALIAS }}
+          TERM_KEY_PASSWORD: ${{ secrets.TERM_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          for name in TERM_KEYSTORE_BASE64 TERM_KEYSTORE_PASSWORD TERM_KEY_ALIAS TERM_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          echo "All required signing secrets are present."
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:

@@ -52,11 +52,33 @@ jobs:
               assert z.getinfo(asset).compress_type == zipfile.ZIP_STORED, 'Ubuntu rootfs must be stored uncompressed'
               print('Verified Ubuntu rootfs SHA256:', embedded)
           PY
+      - name: Sign APK with permanent Term key
+        env:
+          TERM_KEYSTORE_BASE64: ${{ secrets.TERM_KEYSTORE_BASE64 }}
+          TERM_KEYSTORE_PASSWORD: ${{ secrets.TERM_KEYSTORE_PASSWORD }}
+          TERM_KEY_ALIAS: ${{ secrets.TERM_KEY_ALIAS }}
+          TERM_KEY_PASSWORD: ${{ secrets.TERM_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in TERM_KEYSTORE_BASE64 TERM_KEYSTORE_PASSWORD TERM_KEY_ALIAS TERM_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/term-key.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$TERM_KEYSTORE_BASE64" | base64 --decode > "$key"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias "$TERM_KEY_ALIAS" --ks-pass env:TERM_KEYSTORE_PASSWORD --key-pass env:TERM_KEY_PASSWORD --out app/build/outputs/apk/debug/Term-signed.apk app/build/outputs/apk/debug/app-debug.apk
+          "$signer" verify --verbose --print-certs app/build/outputs/apk/debug/Term-signed.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Term-1.0.4-arm64
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/Term-signed.apk
           if-no-files-found: error
       - name: Upload upstream source and checksums
         uses: actions/upload-artifact@v4

@@ -3,3 +3,8 @@
 local.properties
 app/src/main/assets/generated/
 app/src/main/jniLibs/
+
+*.jks
+*.keystore
+*keystore-base64.txt
+*signing-secrets.txt

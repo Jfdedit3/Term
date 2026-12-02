@@ -62,9 +62,10 @@ JNIEXPORT void JNICALL Java_com_jfdedit3_term_TerminalService_resizePty(JNIEnv *
 JNIEXPORT void JNICALL Java_com_jfdedit3_term_TerminalService_stopPty(JNIEnv *e,jclass c,jint pid){
     if(pid>0){kill(-pid,SIGHUP);kill(pid,SIGHUP);}
 }
-JNIEXPORT jint JNICALL Java_com_jfdedit3_term_TerminalService_waitPty(JNIEnv *e,jclass c,jint pid){
+JNIEXPORT jint JNICALL Java_com_jfdedit3_term_TerminalService_tryWaitPty(JNIEnv *e,jclass c,jint pid){
     int st=0; pid_t r;
-    do {r=waitpid(pid,&st,0);}while(r<0&&errno==EINTR);
+    do {r=waitpid(pid,&st,WNOHANG);}while(r<0&&errno==EINTR);
+    if(r==0)return -2;
     if(r<0)return -1;
     return WIFEXITED(st)?WEXITSTATUS(st):(WIFSIGNALED(st)?128+WTERMSIG(st):-1);
 }

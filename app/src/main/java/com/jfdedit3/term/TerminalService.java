@@ -14,7 +14,7 @@ public final class TerminalService extends Service {
     private static native void resizePty(int fd,int cols,int rows);
     private static native void stopPty(int pid);
     private static native void forceStopPty(int pid);
-    private static native int waitPty(int pid);
+    private static native int tryWaitPty(int pid);
     static final String STOP="com.jfdedit3.term.STOP";
     static final String RESTART="com.jfdedit3.term.RESTART";
     private static final String CHANNEL="ubuntu_session";
@@ -211,7 +211,13 @@ public final class TerminalService extends Service {
                     }
                 }catch(Exception ignored){}
                 if(stopRequested||destroyed){forceStopPty(current.pid);current.close();}
-                int code=waitPty(current.pid);
+                int code;
+                while((code=tryWaitPty(current.pid))==-2){
+                    if(destroyed||(stopRequested&&SystemClock.elapsedRealtime()>=stopDeadline)){
+                        forceStopPty(current.pid);current.close();
+                    }
+                    SystemClock.sleep(100);
+                }
                 print("\r\n[Session terminée : "+code+". Appuyez sur Redémarrer.]\r\n");
                 state("Session terminée ("+code+")");
             }catch(Exception e){

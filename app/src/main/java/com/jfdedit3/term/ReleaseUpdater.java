@@ -43,7 +43,7 @@ final class ReleaseUpdater {
         if(version<=installed.versionCode){log.accept("\r\n[upd] Term est déjà à jour ("+installed.versionName+").\r\n");return null;}
         File dir=new File(ctx.getCacheDir(),"updates");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create update cache");
-        File part=new File(dir,"Term-arm64.part"),apk=new File(dir,"Term-arm64.apk");
+        File part=new File(dir,"Term-arm64.part.apk"),apk=new File(dir,"Term-arm64.apk");
         HttpsURLConnection c=connect("https://github.com/Jfdedit3/Term/releases/download/"+tag+"/"+asset);
         long total=c.getContentLengthLong(),received=0,last=0;
         MessageDigest sha=MessageDigest.getInstance("SHA-256");

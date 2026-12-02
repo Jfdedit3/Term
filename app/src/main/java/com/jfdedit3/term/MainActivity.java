@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MainActivity extends Activity {
     private WebView web;
     private TextView status;
+    private LinearLayout tabBar;
     private volatile TerminalService service;
     private boolean bound,ready,destroyed,attached,resumed,permissionRequested;
     private File pendingUpdate;
@@ -25,6 +26,8 @@ public final class MainActivity extends Activity {
         public void state(String s){MainActivity.this.state(s);}
         public void output(byte[] b){print(b,b.length);}
         public void updateReady(File apk){pendingUpdate=apk;offerUpdate();}
+        public void tabsChanged(){refreshTabs();}
+        public void resetTerminal(){js("resetTerm()");}
     };
     private final android.content.ServiceConnection connection=new android.content.ServiceConnection(){
         @Override public void onServiceConnected(android.content.ComponentName name,IBinder binder){
@@ -43,6 +46,34 @@ public final class MainActivity extends Activity {
         if(action!=null)i.setAction(action);
         if(TerminalService.STOP.equals(action))startService(i);else startForegroundService(i);
     }
+    private void refreshTabs(){
+        if(tabBar==null)return;tabBar.removeAllViews();
+        TerminalService s=service;if(s==null)return;
+        for(TerminalService.TabInfo t:s.tabList()){
+            Button tab=btn((t.id==s.activeId()?"● ":"")+t.name,()->s.select(t.id));
+            tab.setTextColor(t.id==s.activeId()?0xff74d7b0:0xffe4edf3);
+            tab.setOnLongClickListener(v->{tabOptions(t);return true;});
+            tabBar.addView(tab);
+        }
+    }
+    private void tabOptions(TerminalService.TabInfo t){
+        TerminalService s=service;if(s==null)return;
+        new android.app.AlertDialog.Builder(this).setTitle(t.name)
+            .setItems(new String[]{"Renommer","Fermer la session"},(d,i)->{
+                if(i==0){EditText name=new EditText(this);name.setSingleLine(true);name.setText(t.name);
+                    new android.app.AlertDialog.Builder(this).setTitle("Renommer").setView(name).setNegativeButton("Annuler",null)
+                        .setPositiveButton("OK",(dialog,w)->s.rename(t.id,name.getText().toString())).show();
+                }else new android.app.AlertDialog.Builder(this).setTitle("Fermer "+t.name+" ?").setMessage("Les commandes en cours dans cette session seront arrêtées.")
+                    .setNegativeButton("Annuler",null).setPositiveButton("Fermer",(dialog,w)->s.closeTab(t.id)).show();
+            }).show();
+    }
+    private void sessionMenu(){
+        TerminalService s=service;if(s==null)return;
+        java.util.List<TerminalService.TabInfo> tabs=s.tabList();
+        String[] names=new String[tabs.size()+1];names[0]="+ Nouvelle session";
+        for(int i=0;i<tabs.size();i++){TerminalService.TabInfo t=tabs.get(i);names[i+1]=(t.id==s.activeId()?"● ":"")+t.name+" — "+(t.running?"active":"arrêtée");}
+        new android.app.AlertDialog.Builder(this).setTitle("Sessions Ubuntu").setItems(names,(d,i)->{if(i==0)command(TerminalService.NEW);else s.select(tabs.get(i-1).id);}).show();
+    }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void state(String s){runOnUiThread(()->{if(!destroyed)status.setText(s);});}
     private void js(String s){runOnUiThread(()->{if(!destroyed)web.evaluateJavascript(s,null);});}
@@ -55,12 +86,14 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.rgb(16,20,25));
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(Color.rgb(16,20,25));
         TextView title=new TextView(this);title.setText("Term  /  Ubuntu ARM64");title.setTextSize(20);title.setTextColor(0xffe4edf3);title.setPadding(dp(12),dp(10),dp(12),dp(4));root.addView(title);
+        LinearLayout sessions=new LinearLayout(this);sessions.addView(btn("☰",()->sessionMenu()));sessions.addView(btn("+",()->command(TerminalService.NEW)));
+        HorizontalScrollView tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabBar=new LinearLayout(this);tabScroll.addView(tabBar);sessions.addView(tabScroll,new LinearLayout.LayoutParams(0,-2,1));root.addView(sessions);
         status=new TextView(this);status.setText("Initialisation…");status.setTextColor(0xff74d7b0);status.setPadding(dp(12),0,dp(12),dp(6));root.addView(status);
         HorizontalScrollView scroll=new HorizontalScrollView(this);LinearLayout keys=new LinearLayout(this);scroll.addView(keys);
         keys.addView(btn("Clavier",()->{js("focusTerm()");web.requestFocus();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(web,InputMethodManager.SHOW_IMPLICIT);}));
         keys.addView(btn("CTRL",()->key("CTRL")));keys.addView(btn("ESC",()->key("\u001b")));keys.addView(btn("TAB",()->key("\t")));
         keys.addView(btn("↑",()->key("\u001b[A")));keys.addView(btn("↓",()->key("\u001b[B")));keys.addView(btn("←",()->key("\u001b[D]")));keys.addView(btn("→",()->key("\u001b[C")));
-        keys.addView(btn("Effacer",()->js("clearTerm()")));keys.addView(btn("Redémarrer",()->command(TerminalService.RESTART)));keys.addView(btn("Arrêter",()->command(TerminalService.STOP)));keys.addView(btn("Mise à jour",()->{TerminalService s=service;if(s!=null)s.requestUpdate();}));
+        keys.addView(btn("Effacer",()->js("clearTerm()")));keys.addView(btn("Redémarrer",()->command(TerminalService.RESTART)));keys.addView(btn("Arrêter",()->{TerminalService s=service;if(s!=null)s.stopActive();}));keys.addView(btn("Mise à jour",()->{TerminalService s=service;if(s!=null)s.requestUpdate();}));
         root.addView(scroll);
         web=new WebView(this);web.setBackgroundColor(0xff101419);
         web.getSettings().setJavaScriptEnabled(true);
@@ -77,7 +110,7 @@ public final class MainActivity extends Activity {
     private final class Bridge {
         @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;connectTerminal();});}
         @JavascriptInterface public void input(String value){TerminalService s=service;if(s!=null)s.input(value);}
-        @JavascriptInterface public void resize(int c,int r){cols=c;rows=r;TerminalService s=service;if(s!=null)s.resize(c,r);}
+        @JavascriptInterface public void resize(int c,int r){cols=c;rows=r;runOnUiThread(()->{TerminalService s=service;if(s!=null)s.resize(c,r);});}
     }
     private void offerUpdate(){
         if(!resumed||pendingUpdate==null||destroyed)return;

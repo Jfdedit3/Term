@@ -14,6 +14,7 @@ term.onData(d=>{if(ctrl){ctrl=false;if(d.length===1){const n=d.toUpperCase().cha
 window.writeBytes=function(b){const s=atob(b),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);term.write(a);};
 window.key=function(k){if(k==='CTRL'){ctrl=!ctrl;term.focus();return;}Android.input(k);term.focus();};
 window.clearTerm=()=>term.clear();
+window.resetTerm=()=>{ctrl=false;term.reset();fit.fit();};
 window.focusTerm=()=>term.focus();
 resize();Android.ready();
 </script></body></html>

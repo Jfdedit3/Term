@@ -1,3 +1,15 @@
-# Term
+# Term — Ubuntu ARM64 for Android
 
-Terminal Ubuntu ARM64 autonome pour Android, sans root ni Termux externe. Ubuntu 24.04 LTS avec PRoot, un pseudo-terminal Linux et xterm.js. Le projet est en cours de construction initiale.
+Native Android application with a local Ubuntu 24.04 LTS userland. No root, separate Termux installation or remote server required. ARM64 only.
+
+- PRoot (userspace path translation), real Linux PTY, xterm.js, interactive Bash.
+- Ubuntu Base archive bundled inside APK and verified against Ubuntu SHA256SUMS during build.
+- First start extracts Ubuntu to private persistent storage. Later sessions reuse it.
+- Android keyboard, Ctrl/Esc/Tab/arrows, terminal clear and restart.
+- Example: `apt update && apt install -y git curl python3 nano`.
+
+Build: install JDK 17, Android SDK 35, NDK 28.2.13676358, CMake 3.22.1, Gradle 8.9, Node/npm, git and curl. Set ANDROID_HOME then run `bash scripts/prepare.sh && gradle :app:assembleDebug`.
+
+GitHub Actions builds the ARM64 debug APK. This is a first version; runtime behavior on physical Android devices has not yet been verified. Target SDK 28 is an intentional compatibility choice for executing Linux userland under Android; this is for sideloading, not Play Store submission. PRoot is not a VM or security boundary, does not provide kernel root, systemd or GPU virtualization. Do not execute untrusted shell commands. Debug APK signatures can differ across CI machines, so update signing is not yet guaranteed.
+
+Upstream: [Ubuntu Base](https://cdimages.ubuntu.com/ubuntu-base/releases/24.04/release/), [PRoot static Android source](https://github.com/berilevi/proot-static), [xterm.js](https://github.com/xtermjs/xterm.js). Corresponding PRoot source and revision are uploaded with each successful build. xterm license files are included in APK assets. Ubuntu package licenses are included in the rootfs.

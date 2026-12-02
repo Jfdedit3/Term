@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="stylesheet" href="generated/xterm.css">
+<style>html,body{height:100%;margin:0;background:#101419;overflow:hidden}#terminal{height:100%;box-sizing:border-box;padding:6px}.xterm{height:100%}</style>
+</head><body><div id="terminal"></div>
+<script src="generated/xterm.js"></script><script src="generated/addon-fit.js"></script>
+<script>
+const term=new Terminal({cursorBlink:true,fontSize:14,fontFamily:'monospace',scrollback:5000,theme:{background:'#101419',foreground:'#e4edf3',cursor:'#74d7b0'}});
+const fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(document.getElementById('terminal'));
+let ctrl=false;
+function resize(){fit.fit(); Android.resize(term.cols,term.rows);}
+window.addEventListener('resize',resize);
+term.onData(d=>{if(ctrl){ctrl=false;if(d.length===1){const n=d.toUpperCase().charCodeAt(0);if(n>=64&&n<=95)d=String.fromCharCode(n-64);}} Android.input(d);});
+window.writeBytes=function(b){const s=atob(b),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);term.write(a);};
+window.key=function(k){if(k==='CTRL'){ctrl=!ctrl;term.focus();return;}Android.input(k);term.focus();};
+window.clearTerm=()=>term.clear();
+window.focusTerm=()=>term.focus();
+resize();Android.ready();
+</script></body></html>

@@ -15,3 +15,5 @@ GitHub Actions builds the ARM64 debug APK. This is a first version; runtime beha
 Upstream: [Ubuntu Base](https://cdimages.ubuntu.com/ubuntu-base/releases/24.04/release/), [PRoot static Android source](https://github.com/berilevi/proot-static), [xterm.js](https://github.com/xtermjs/xterm.js). Corresponding PRoot source and revision are uploaded with each successful build. xterm license files are included in APK assets. Ubuntu package licenses are included in the rootfs.
 
 Version 1.0.1: Ubuntu gzip rootfs uses a neutral .bin asset name and is stored without additional compression. CI verifies its exact SHA256 and all required runtime files before uploading the APK.
+
+Version 1.0.2: tar hardlinks are materialized as file copies (preserving executable permission) instead of Android link(2), which may be denied by SELinux. Startup errors include archive paths and stack traces. Failed staging extraction is retried on next launch.

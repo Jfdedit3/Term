@@ -27,6 +27,32 @@ final class Rootfs {
         if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File c:children)delete(c);}
         if(f.exists()&&!f.delete())throw new IOException("Cannot delete "+f);
     }
+    // Android SELinux can deny link(2), even inside app-private storage.
+    // Materialize tar hardlinks as ordinary independent files with the original permissions.
+    private static void materializeHardlinks(File stage,List<TarArchiveEntry> entries,Status status)throws Exception{
+        List<TarArchiveEntry> pending=new ArrayList<>();
+        for(TarArchiveEntry e:entries)if(e.isLink())pending.add(e);
+        int total=pending.size(),done=0;
+        while(!pending.isEmpty()){
+            boolean progress=false;
+            Iterator<TarArchiveEntry> it=pending.iterator();
+            while(it.hasNext()){
+                TarArchiveEntry e=it.next();
+                File target=checked(stage,e.getLinkName()),dest=checked(stage,e.getName());
+                if(!target.isFile())continue;
+                if(target.equals(dest))throw new IOException("Hardlink to itself: "+e.getName());
+                mkdir(dest.getParentFile());
+                try{
+                    int mode=Os.stat(target.getPath()).st_mode & 0777;
+                    java.nio.file.Files.copy(target.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    Os.chmod(dest.getPath(),mode|0600);
+                }catch(Exception ex){throw new IOException("Hardlink copy: "+e.getName()+" -> "+e.getLinkName(),ex);}
+                it.remove();progress=true;done++;
+                if(done%100==0||done==total)status.show("Liens Ubuntu : "+done+"/"+total);
+            }
+            if(!progress)throw new IOException("Unresolved hardlink: "+pending.get(0).getName()+" -> "+pending.get(0).getLinkName());
+        }
+    }
     File install(Status status)throws Exception {
         File dst=root(), marker=new File(ctx.getFilesDir(),"ubuntu-installed-v1");
         if(marker.isFile()&&new File(dst,"usr/bin/bash").isFile())return dst;
@@ -50,15 +76,14 @@ final class Rootfs {
                 if(++count%500==0)status.show("Extraction Ubuntu : "+count+" fichiers");
             }
         }
-        // Hard links first, then symlinks. No extraction through symlinked parents.
-        for(TarArchiveEntry e:links)if(e.isLink()){
-            File f=checked(stage,e.getName()),target=checked(stage,e.getLinkName());
-            mkdir(f.getParentFile());Os.link(target.getPath(),f.getPath());
-        }
+        status.show("Préparation des liens Ubuntu…");
+        materializeHardlinks(stage,links,status);
         for(TarArchiveEntry e:links)if(e.isSymbolicLink()){
             File f=checked(stage,e.getName());mkdir(f.getParentFile());
-            Os.symlink(e.getLinkName(),f.getPath());
+            try{Os.symlink(e.getLinkName(),f.getPath());}
+            catch(Exception ex){throw new IOException("Symlink: "+e.getName()+" -> "+e.getLinkName(),ex);}
         }
+        status.show("Configuration Ubuntu…");
         File resolv=new File(stage,"etc/resolv.conf");
         java.nio.file.Files.deleteIfExists(resolv.toPath());
         try(Writer w=new FileWriter(resolv)){w.write("nameserver 1.1.1.1\nnameserver 8.8.8.8\n");}

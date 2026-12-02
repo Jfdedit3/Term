@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
                 int code=waitPty(current.pid);
                 print("\r\n[Session terminée : "+code+". Appuyez sur Redémarrer.]\r\n");
                 state("Session terminée ("+code+")");
-            }catch(Exception e){state("Erreur : "+e.getMessage());print("\r\n[Erreur] "+e+"\r\n");}
+            }catch(Exception e){state("Erreur : "+e.getMessage());StringWriter trace=new StringWriter();e.printStackTrace(new PrintWriter(trace));print("\r\n[Erreur]\r\n"+trace.toString().replace("\n","\r\n")+"\r\n");android.util.Log.e("Term","Ubuntu startup failed",e);}
             finally{session=null;if(current!=null)current.close();starting.set(false);}
         });
     }

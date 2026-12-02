@@ -53,7 +53,7 @@ final class Rootfs {
             if(!progress)throw new IOException("Unresolved hardlink: "+pending.get(0).getName()+" -> "+pending.get(0).getLinkName());
         }
     }
-    File install(Status status)throws Exception {
+    File install(Status status,java.util.function.BooleanSupplier cancelled)throws Exception {
         File dst=root(), marker=new File(ctx.getFilesDir(),"ubuntu-installed-v1");
         if(marker.isFile()&&new File(dst,"usr/bin/bash").isFile())return dst;
         File stage=new File(ctx.getFilesDir(),"ubuntu-staging");
@@ -66,6 +66,7 @@ final class Rootfs {
             TarArchiveEntry e;
             byte[] buf=new byte[65536];
             while((e=in.getNextTarEntry())!=null){
+                if(cancelled.getAsBoolean())throw new InterruptedIOException("Installation arrêtée");
                 if(e.isSymbolicLink()||e.isLink()){links.add(e);continue;}
                 File f=checked(stage,e.getName());
                 if(e.isDirectory()){mkdir(f);continue;}
@@ -77,8 +78,10 @@ final class Rootfs {
             }
         }
         status.show("Préparation des liens Ubuntu…");
+        if(cancelled.getAsBoolean())throw new InterruptedIOException("Installation arrêtée");
         materializeHardlinks(stage,links,status);
         for(TarArchiveEntry e:links)if(e.isSymbolicLink()){
+            if(cancelled.getAsBoolean())throw new InterruptedIOException("Installation arrêtée");
             File f=checked(stage,e.getName());mkdir(f.getParentFile());
             try{Os.symlink(e.getLinkName(),f.getPath());}
             catch(Exception ex){throw new IOException("Symlink: "+e.getName()+" -> "+e.getLinkName(),ex);}

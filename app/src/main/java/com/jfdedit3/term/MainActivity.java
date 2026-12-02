@@ -18,11 +18,13 @@ public final class MainActivity extends Activity {
     private WebView web;
     private TextView status;
     private volatile TerminalService service;
-    private boolean bound,ready,destroyed,attached;
+    private boolean bound,ready,destroyed,attached,resumed,permissionRequested;
+    private File pendingUpdate;
     private volatile int cols=80,rows=24;
     private final TerminalService.Listener listener=new TerminalService.Listener(){
         public void state(String s){MainActivity.this.state(s);}
         public void output(byte[] b){print(b,b.length);}
+        public void updateReady(File apk){pendingUpdate=apk;offerUpdate();}
     };
     private final android.content.ServiceConnection connection=new android.content.ServiceConnection(){
         @Override public void onServiceConnected(android.content.ComponentName name,IBinder binder){
@@ -58,7 +60,7 @@ public final class MainActivity extends Activity {
         keys.addView(btn("Clavier",()->{js("focusTerm()");web.requestFocus();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(web,InputMethodManager.SHOW_IMPLICIT);}));
         keys.addView(btn("CTRL",()->key("CTRL")));keys.addView(btn("ESC",()->key("\u001b")));keys.addView(btn("TAB",()->key("\t")));
         keys.addView(btn("↑",()->key("\u001b[A")));keys.addView(btn("↓",()->key("\u001b[B")));keys.addView(btn("←",()->key("\u001b[D]")));keys.addView(btn("→",()->key("\u001b[C")));
-        keys.addView(btn("Effacer",()->js("clearTerm()")));keys.addView(btn("Redémarrer",()->command(TerminalService.RESTART)));keys.addView(btn("Arrêter",()->command(TerminalService.STOP)));
+        keys.addView(btn("Effacer",()->js("clearTerm()")));keys.addView(btn("Redémarrer",()->command(TerminalService.RESTART)));keys.addView(btn("Arrêter",()->command(TerminalService.STOP)));keys.addView(btn("Mise à jour",()->{TerminalService s=service;if(s!=null)s.requestUpdate();}));
         root.addView(scroll);
         web=new WebView(this);web.setBackgroundColor(0xff101419);
         web.getSettings().setJavaScriptEnabled(true);
@@ -77,6 +79,29 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void input(String value){TerminalService s=service;if(s!=null)s.input(value);}
         @JavascriptInterface public void resize(int c,int r){cols=c;rows=r;TerminalService s=service;if(s!=null)s.resize(c,r);}
     }
+    private void offerUpdate(){
+        if(!resumed||pendingUpdate==null||destroyed)return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            if(permissionRequested)return;
+            permissionRequested=true;
+            new android.app.AlertDialog.Builder(this).setTitle("Autoriser les mises à jour")
+              .setMessage("Autorise Term à installer ses APK signés depuis GitHub.")
+              .setNegativeButton("Annuler",(d,w)->{permissionRequested=false;pendingUpdate=null;})
+              .setPositiveButton("Paramètres",(d,w)->startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())))).show();
+            return;
+        }
+        File apk=pendingUpdate;pendingUpdate=null;permissionRequested=false;
+        try{
+            android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".updates",apk);
+            android.content.Intent install=new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            install.setDataAndType(uri,"application/vnd.android.package-archive");
+            install.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(install);
+            TerminalService s=service;if(s!=null)s.consumedUpdate(apk);
+        }catch(Exception e){print("\r\n[upd] Impossible d'ouvrir l'installateur : "+e+"\r\n");}
+    }
+    @Override protected void onResume(){super.onResume();resumed=true;offerUpdate();}
+    @Override protected void onPause(){resumed=false;super.onPause();}
     @Override public void onDestroy(){
         destroyed=true;TerminalService s=service;if(s!=null)s.detach(listener);
         if(bound)unbindService(connection);

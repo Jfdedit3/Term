@@ -4,7 +4,10 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: term-main-release
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -92,7 +95,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Term-1.0.4-arm64
+          name: Term-1.0.5-arm64
           path: app/build/outputs/apk/debug/Term-signed.apk
           if-no-files-found: error
       - name: Upload upstream source and checksums
@@ -101,3 +104,26 @@ jobs:
           name: Term-upstream-source
           path: build/upstream/
           if-no-files-found: error
+      - name: Publish signed GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp app/build/outputs/apk/debug/Term-signed.apk release/Term-arm64.apk
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re
+          gradle=pathlib.Path('app/build.gradle').read_text()
+          code=int(re.search(r'versionCode\s+(\d+)',gradle).group(1))
+          version=re.search(r"versionName\s+'([^']+)'",gradle).group(1)
+          with open('release/Term-arm64.apk','rb') as f:
+              sha=hashlib.file_digest(f,'sha256').hexdigest()
+          pathlib.Path('release/update.json').write_text(json.dumps(dict(versionCode=code,versionName=version,tag='v'+version,asset='Term-arm64.apk',sha256=sha)))
+          PY
+          tag="$(python3 -c 'import json;print(json.load(open("release/update.json"))["tag"])')"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already published; increment versionCode/versionName for the next update."
+          else
+            gh release create "$tag" release/Term-arm64.apk release/update.json build/upstream/proot-source.tar.gz build/upstream/proot-revision.txt build/upstream/ubuntu-SHA256SUMS --target "$GITHUB_SHA" --title "Term $tag ARM64" --notes "Signed Android APK. Run upd in Term to check for updates." --latest
+          fi

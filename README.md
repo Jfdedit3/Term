@@ -25,3 +25,5 @@ Version 1.0.4: let PRoot select its normal seccomp tracing mode instead of forci
 ### Permanent APK signing
 
 Configure repository Actions secrets `TERM_KEYSTORE_BASE64` (Base64 of the JKS), `TERM_KEYSTORE_PASSWORD`, `TERM_KEY_ALIAS`, and `TERM_KEY_PASSWORD`. The CI job refuses to publish without all four. Keep the original key and passwords backed up securely outside GitHub. Never commit signing material.
+
+Version 1.0.5: `upd` requests the native Android updater, independent of APT/curl. It reads the public GitHub release manifest, checks version, SHA256, package identity and signing certificate, then opens the system installer for explicit user confirmation. Enable install unknown apps for Term if asked. CI publishes immutable versioned signed releases. Stop/restart uses timed PTY polling, SIGHUP then SIGKILL when necessary, and cancellation during extraction. Forced stop can interrupt writes; avoid stopping during important package operations.

@@ -13,6 +13,7 @@ public final class TerminalService extends Service {
     private static native long spawn(String[] args,String[] env,int cols,int rows)throws IOException;
     private static native void resizePty(int fd,int cols,int rows);
     private static native void stopPty(int pid);
+    private static native void forceStopPty(int pid);
     private static native int waitPty(int pid);
     static final String STOP="com.jfdedit3.term.STOP";
     static final String RESTART="com.jfdedit3.term.RESTART";
@@ -41,7 +42,7 @@ public final class TerminalService extends Service {
         "  pwd -P; stat /root /etc; /usr/bin/gpgv --version\n"+
         "fi\n"+
         "exec /bin/bash --login -i\n";
-    interface Listener { void state(String value); void output(byte[] bytes); }
+    interface Listener { void state(String value); void output(byte[] bytes); void updateReady(File apk); }
     final class LocalBinder extends Binder { TerminalService service(){return TerminalService.this;} }
     private final LocalBinder binder=new LocalBinder();
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -54,6 +55,17 @@ public final class TerminalService extends Service {
     private volatile Session session;
     private volatile int cols=80,rows=24;
     private volatile boolean destroyed,stopRequested;
+    private volatile long stopDeadline;
+    private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private boolean updating;
+    private File pendingApk;
+    private File updateRequest;
+    private final Runnable checkUpdateRequest=new Runnable(){public void run(){
+        if(destroyed)return;
+        File request=updateRequest;
+        if(request!=null&&request.exists()&&request.delete())requestUpdate();
+        main.postDelayed(this,750);
+    }};
     private boolean running,restartRequested,foreground;
     private PowerManager.WakeLock wake;
     private static final class Session {
@@ -72,6 +84,7 @@ public final class TerminalService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Session Ubuntu",NotificationManager.IMPORTANCE_LOW));
         wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Term:Ubuntu");
         wake.setReferenceCounted(false);
+        main.post(checkUpdateRequest);
     }
     private Notification notice(){
         int flags=PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE;
@@ -95,6 +108,36 @@ public final class TerminalService extends Service {
     void attach(Listener next){
         listener=next;next.state(status);
         for(byte[] b:history)next.output(b);
+        if(pendingApk!=null)next.updateReady(pendingApk);
+    }
+    void requestUpdate(){
+        if(destroyed||updating)return;
+        updating=true;
+        print("\r\n[upd] Recherche de la dernière release GitHub…\r\n");
+        updates.execute(()->{
+            try{
+                File apk=ReleaseUpdater.download(this,this::print);
+                main.post(()->{if(destroyed)return;updating=false;if(apk!=null){pendingApk=apk;
+                    print("\r\n[upd] APK vérifié. Confirmez l'installation Android.\r\n");
+                    if(listener!=null)listener.updateReady(apk);
+                }});
+            }catch(Exception e){main.post(()->{updating=false;print("\r\n[upd] Erreur : "+e.getMessage()+"\r\n");});}
+        });
+    }
+    void consumedUpdate(File apk){if(apk.equals(pendingApk))pendingApk=null;}
+    private void installUpdateCommand(File root)throws IOException{
+        File bin=new File(root,"usr/local/bin");
+        if(!bin.isDirectory()&&!bin.mkdirs())throw new IOException("Cannot create /usr/local/bin");
+        File script=new File(bin,"upd");
+        // Replace rather than follow an existing symbolic link.
+        java.nio.file.Files.deleteIfExists(script.toPath());
+        try(FileOutputStream out=new FileOutputStream(script)){
+            out.write(("#!/bin/sh\n: > /root/.term-upd-request || exit 1\nprintf 'Term: recherche de mise a jour...\\n'\n").getBytes(StandardCharsets.UTF_8));
+        }
+        try{android.system.Os.chmod(script.getPath(),0755);}catch(android.system.ErrnoException e){throw new IOException(e);}
+        File request=new File(root,"root/.term-upd-request");
+        java.nio.file.Files.deleteIfExists(request.toPath());
+        main.post(()->updateRequest=request);
     }
     void detach(Listener previous){if(listener==previous)listener=null;}
     private void state(String value){
@@ -125,6 +168,7 @@ public final class TerminalService extends Service {
     private void requestStop(boolean restart){
         restartRequested=restart;
         if(!running){if(restart)startSession();else finishService();return;}
+        stopDeadline=SystemClock.elapsedRealtime()+1500;
         stopRequested=true;state("Arrêt de la session…");
         Session s=session;if(s!=null)stopPty(s.pid);
     }
@@ -141,8 +185,9 @@ public final class TerminalService extends Service {
         worker.execute(()->{
             Session current=null;
             try{
-                File root=new Rootfs(this).install(this::state);
+                File root=new Rootfs(this).install(this::state,()->destroyed||stopRequested);
                 if(destroyed||stopRequested)return;
+                installUpdateCommand(root);
                 String lib=getApplicationInfo().nativeLibraryDir;
                 File tmp=new File(getFilesDir(),"proot-tmp");if(!tmp.isDirectory()&&!tmp.mkdirs())throw new IOException("PRoot tmp unavailable");
                 String[] args={lib+"/libproot.so","--kill-on-exit","--link2symlink","-0","-r",root.getAbsolutePath(),"-b","/dev","-b","/proc","-b","/sys","-w","/root","/usr/bin/env","-i","HOME=/root","USER=root","LOGNAME=root","SHELL=/bin/bash","TERM=xterm-256color","LANG=C.UTF-8","GLIBC_TUNABLES=glibc.pthread.rseq=0","PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","/bin/bash","-c",BOOTSTRAP};
@@ -151,11 +196,26 @@ public final class TerminalService extends Service {
                 if(destroyed||stopRequested)stopPty(current.pid);
                 state("Ubuntu 24.04 LTS · ARM64 · PRoot");
                 byte[] buf=new byte[16384];int n;
-                try{while((n=current.in.read(buf))!=-1)if(n>0)print(buf,n);}catch(IOException ignored){}
+                try{
+                    android.system.StructPollfd poll=new android.system.StructPollfd();
+                    poll.fd=current.master.getFileDescriptor();
+                    poll.events=(short)android.system.OsConstants.POLLIN;
+                    while(!destroyed){
+                        if(stopRequested&&SystemClock.elapsedRealtime()>=stopDeadline)break;
+                        poll.revents=0;
+                        try{if(android.system.Os.poll(new android.system.StructPollfd[]{poll},200)==0)continue;}
+                        catch(android.system.ErrnoException e){if(e.errno==android.system.OsConstants.EINTR)continue;throw e;}
+                        if((poll.revents&android.system.OsConstants.POLLIN)!=0){
+                            n=current.in.read(buf);if(n<0)break;if(n>0)print(buf,n);
+                        }else if(poll.revents!=0)break;
+                    }
+                }catch(Exception ignored){}
+                if(stopRequested||destroyed){forceStopPty(current.pid);current.close();}
                 int code=waitPty(current.pid);
                 print("\r\n[Session terminée : "+code+". Appuyez sur Redémarrer.]\r\n");
                 state("Session terminée ("+code+")");
             }catch(Exception e){
+                if(stopRequested||destroyed)return;
                 state("Erreur : "+e.getMessage());
                 StringWriter trace=new StringWriter();e.printStackTrace(new PrintWriter(trace));
                 print("\r\n[Erreur]\r\n"+trace.toString().replace("\n","\r\n")+"\r\n");
@@ -171,8 +231,9 @@ public final class TerminalService extends Service {
     }
     @Override public void onTaskRemoved(Intent rootIntent){super.onTaskRemoved(rootIntent);}
     @Override public void onDestroy(){
-        destroyed=true;listener=null;stopRequested=true;
-        Session s=session;if(s!=null)stopPty(s.pid);
+        destroyed=true;listener=null;stopRequested=true;stopDeadline=0;
+        main.removeCallbacks(checkUpdateRequest);updates.shutdownNow();
+        Session s=session;if(s!=null)forceStopPty(s.pid);
         if(wake.isHeld())wake.release();
         worker.shutdown();writer.shutdown();
         super.onDestroy();

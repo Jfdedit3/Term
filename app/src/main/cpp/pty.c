@@ -68,3 +68,7 @@ JNIEXPORT jint JNICALL Java_com_jfdedit3_term_TerminalService_waitPty(JNIEnv *e,
     if(r<0)return -1;
     return WIFEXITED(st)?WEXITSTATUS(st):(WIFSIGNALED(st)?128+WTERMSIG(st):-1);
 }
+
+JNIEXPORT void JNICALL Java_com_jfdedit3_term_TerminalService_forceStopPty(JNIEnv *e,jclass c,jint pid){
+    if(pid>0){kill(-pid,SIGKILL);kill(pid,SIGKILL);}
+}

@@ -28,7 +28,7 @@ static char **strings(JNIEnv *e, jobjectArray a) {
     return v;
 }
 static void release(char **v) { if(v){ for(int i=0;v[i];i++)free(v[i]);free(v); } }
-JNIEXPORT jlong JNICALL Java_com_jfdedit3_term_MainActivity_spawn(JNIEnv *e,jclass c,jobjectArray args,jobjectArray env,jint cols,jint rows) {
+JNIEXPORT jlong JNICALL Java_com_jfdedit3_term_TerminalService_spawn(JNIEnv *e,jclass c,jobjectArray args,jobjectArray env,jint cols,jint rows) {
     char **a=strings(e,args), **v=strings(e,env);
     int m=-1,s=-1; char name[256];
     if(!a||!v||!a[0]) goto error;
@@ -55,14 +55,14 @@ error:
     if(m>=0)close(m);if(s>=0)close(s);release(a);release(v);
     fail(e,"Unable to create Linux PTY");return -1;
 }
-JNIEXPORT void JNICALL Java_com_jfdedit3_term_MainActivity_resizePty(JNIEnv *e,jclass c,jint fd,jint cols,jint rows){
+JNIEXPORT void JNICALL Java_com_jfdedit3_term_TerminalService_resizePty(JNIEnv *e,jclass c,jint fd,jint cols,jint rows){
     struct winsize ws={.ws_row=(unsigned short)rows,.ws_col=(unsigned short)cols};
     ioctl(fd,TIOCSWINSZ,&ws);
 }
-JNIEXPORT void JNICALL Java_com_jfdedit3_term_MainActivity_stopPty(JNIEnv *e,jclass c,jint pid){
+JNIEXPORT void JNICALL Java_com_jfdedit3_term_TerminalService_stopPty(JNIEnv *e,jclass c,jint pid){
     if(pid>0){kill(-pid,SIGHUP);kill(pid,SIGHUP);}
 }
-JNIEXPORT jint JNICALL Java_com_jfdedit3_term_MainActivity_waitPty(JNIEnv *e,jclass c,jint pid){
+JNIEXPORT jint JNICALL Java_com_jfdedit3_term_TerminalService_waitPty(JNIEnv *e,jclass c,jint pid){
     int st=0; pid_t r;
     do {r=waitpid(pid,&st,0);}while(r<0&&errno==EINTR);
     if(r<0)return -1;

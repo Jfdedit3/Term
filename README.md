@@ -17,3 +17,5 @@ Upstream: [Ubuntu Base](https://cdimages.ubuntu.com/ubuntu-base/releases/24.04/r
 Version 1.0.1: Ubuntu gzip rootfs uses a neutral .bin asset name and is stored without additional compression. CI verifies its exact SHA256 and all required runtime files before uploading the APK.
 
 Version 1.0.2: tar hardlinks are materialized as file copies (preserving executable permission) instead of Android link(2), which may be denied by SELinux. Startup errors include archive paths and stack traces. Failed staging extraction is retried on next launch.
+
+Version 1.0.3: foreground session service with persistent notification, stop action, partial wake lock and 512 KiB output replay on reattach. Default packages (curl wget git unzip zip ca-certificates nano python3 nodejs npm) are installed via APT on first session, including existing Ubuntu installations, and retried on failure. Internet is required for this initial setup. Android force-stop, battery restrictions, low memory and reboot can still terminate the session. Wake lock increases battery use.

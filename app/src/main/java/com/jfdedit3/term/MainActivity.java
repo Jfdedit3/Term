@@ -15,28 +15,31 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
-    static { System.loadLibrary("termpty"); }
-    private static native long spawn(String[] args,String[] env,int cols,int rows)throws IOException;
-    private static native void resizePty(int fd,int cols,int rows);
-    private static native void stopPty(int pid);
-    private static native int waitPty(int pid);
     private WebView web;
     private TextView status;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private final ExecutorService writer=Executors.newSingleThreadExecutor();
-    private final AtomicBoolean starting=new AtomicBoolean();
-    private volatile Session session;
+    private volatile TerminalService service;
+    private boolean bound,ready,destroyed,attached;
     private volatile int cols=80,rows=24;
-    private volatile boolean destroyed=false;
-    private static final class Session {
-        final int pid;final ParcelFileDescriptor master;
-        final InputStream in;final OutputStream out;
-        Session(long handle)throws IOException{
-            pid=(int)(handle>>>32);master=ParcelFileDescriptor.adoptFd((int)handle);
-            in=new ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(master.getFileDescriptor()));
-            out=new ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(master.getFileDescriptor()));
+    private final TerminalService.Listener listener=new TerminalService.Listener(){
+        public void state(String s){MainActivity.this.state(s);}
+        public void output(byte[] b){print(b,b.length);}
+    };
+    private final android.content.ServiceConnection connection=new android.content.ServiceConnection(){
+        @Override public void onServiceConnected(android.content.ComponentName name,IBinder binder){
+            service=((TerminalService.LocalBinder)binder).service();
+            connectTerminal();
         }
-        void close(){try{out.close();}catch(IOException ignored){}try{in.close();}catch(IOException ignored){}try{master.close();}catch(IOException ignored){}}
+        @Override public void onServiceDisconnected(android.content.ComponentName name){service=null;attached=false;state("Service déconnecté");}
+    };
+    private void connectTerminal(){
+        TerminalService s=service;
+        if(!ready||s==null||attached||destroyed)return;
+        attached=true;s.resize(cols,rows);s.attach(listener);
+    }
+    private void command(String action){
+        android.content.Intent i=new android.content.Intent(this,TerminalService.class);
+        if(action!=null)i.setAction(action);
+        if(TerminalService.STOP.equals(action))startService(i);else startForegroundService(i);
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void state(String s){runOnUiThread(()->{if(!destroyed)status.setText(s);});}
@@ -55,7 +58,7 @@ public final class MainActivity extends Activity {
         keys.addView(btn("Clavier",()->{js("focusTerm()");web.requestFocus();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(web,InputMethodManager.SHOW_IMPLICIT);}));
         keys.addView(btn("CTRL",()->key("CTRL")));keys.addView(btn("ESC",()->key("\u001b")));keys.addView(btn("TAB",()->key("\t")));
         keys.addView(btn("↑",()->key("\u001b[A")));keys.addView(btn("↓",()->key("\u001b[B")));keys.addView(btn("←",()->key("\u001b[D]")));keys.addView(btn("→",()->key("\u001b[C")));
-        keys.addView(btn("Effacer",()->js("clearTerm()")));keys.addView(btn("Redémarrer",()->{Session s=session;if(s!=null){state("Arrêt de la session…");stopPty(s.pid);}else start();}));
+        keys.addView(btn("Effacer",()->js("clearTerm()")));keys.addView(btn("Redémarrer",()->command(TerminalService.RESTART)));keys.addView(btn("Arrêter",()->command(TerminalService.STOP)));
         root.addView(scroll);
         web=new WebView(this);web.setBackgroundColor(0xff101419);
         web.getSettings().setJavaScriptEnabled(true);
@@ -64,36 +67,19 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}});
         web.addJavascriptInterface(new Bridge(),"Android");
         root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        command(null);
+        bound=bindService(new android.content.Intent(this,TerminalService.class),connection,Context.BIND_AUTO_CREATE);
         web.loadUrl("file:///android_asset/index.html");
     }
     private void key(String k){js("key("+JSONObject.quote(k)+")");}
     private final class Bridge {
-        @JavascriptInterface public void ready(){start();}
-        @JavascriptInterface public void input(String value){Session s=session;if(s==null||destroyed)return;writer.execute(()->{if(session!=s)return;try{s.out.write(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));s.out.flush();}catch(IOException ignored){}});}
-        @JavascriptInterface public void resize(int c,int r){cols=Math.max(2,Math.min(c,500));rows=Math.max(2,Math.min(r,500));Session s=session;if(s!=null)try{resizePty(s.master.getFd(),cols,rows);}catch(IllegalStateException ignored){}}
+        @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;connectTerminal();});}
+        @JavascriptInterface public void input(String value){TerminalService s=service;if(s!=null)s.input(value);}
+        @JavascriptInterface public void resize(int c,int r){cols=c;rows=r;TerminalService s=service;if(s!=null)s.resize(c,r);}
     }
-    private void start(){
-        if(destroyed||!starting.compareAndSet(false,true))return;
-        worker.execute(()->{
-            Session current=null;
-            try{
-                File root=new Rootfs(this).install(this::state);
-                if(destroyed)return;
-                String lib=getApplicationInfo().nativeLibraryDir;
-                File tmp=new File(getFilesDir(),"proot-tmp");if(!tmp.isDirectory()&&!tmp.mkdirs())throw new IOException("PRoot tmp unavailable");
-                String[] args={lib+"/libproot.so","--kill-on-exit","--link2symlink","-0","-r",root.getAbsolutePath(),"-b","/dev","-b","/proc","-b","/sys","-w","/root","/usr/bin/env","-i","HOME=/root","USER=root","LOGNAME=root","SHELL=/bin/bash","TERM=xterm-256color","LANG=C.UTF-8","PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","/bin/bash","--login","-i"};
-                String[] env={"PATH=/system/bin","HOME="+getFilesDir(),"TMPDIR="+tmp,"PROOT_TMP_DIR="+tmp,"PROOT_LOADER="+lib+"/libproot_loader.so","PROOT_LOADER_32="+lib+"/libproot_loader32.so","PROOT_NO_SECCOMP=1","TERM=xterm-256color","LANG=C.UTF-8"};
-                current=new Session(spawn(args,env,cols,rows));session=current;
-                if(destroyed)stopPty(current.pid);
-                state("Ubuntu 24.04 LTS · ARM64 · PRoot");
-                byte[] buf=new byte[16384];int n;
-                try{while((n=current.in.read(buf))!=-1){if(n>0)print(buf,n);}}catch(IOException ignored){}
-                int code=waitPty(current.pid);
-                print("\r\n[Session terminée : "+code+". Appuyez sur Redémarrer.]\r\n");
-                state("Session terminée ("+code+")");
-            }catch(Exception e){state("Erreur : "+e.getMessage());StringWriter trace=new StringWriter();e.printStackTrace(new PrintWriter(trace));print("\r\n[Erreur]\r\n"+trace.toString().replace("\n","\r\n")+"\r\n");android.util.Log.e("Term","Ubuntu startup failed",e);}
-            finally{session=null;if(current!=null)current.close();starting.set(false);}
-        });
+    @Override public void onDestroy(){
+        destroyed=true;TerminalService s=service;if(s!=null)s.detach(listener);
+        if(bound)unbindService(connection);
+        web.removeJavascriptInterface("Android");web.destroy();super.onDestroy();
     }
-    @Override protected void onDestroy(){destroyed=true;Session s=session;if(s!=null)stopPty(s.pid);worker.shutdown();writer.shutdown();web.removeJavascriptInterface("Android");web.destroy();super.onDestroy();}
 }

@@ -14,7 +14,11 @@ name="$(awk '$2 ~ /ubuntu-base-24\.04.*-base-arm64\.tar\.gz$/ {sub(/^\*/,"",$2);
 test -n "$name"
 curl --fail --retry 3 -sSLO "$ubuntu/$name"
 grep -F "$name" SHA256SUMS | sha256sum -c -
-cp "$name" "$assets/ubuntu.tar.gz"
+gzip -t "$name"
+cp "$name" "$assets/ubuntu-rootfs.bin"
+test -s "$assets/ubuntu-rootfs.bin"
+sha256sum "$assets/ubuntu-rootfs.bin"
+ls -lh "$assets/ubuntu-rootfs.bin"
 cp SHA256SUMS "$base/build/upstream/ubuntu-SHA256SUMS"
 # Build portable PRoot and its loaders from source, not a random binary.
 git clone --depth 1 https://github.com/berilevi/proot-static.git proot

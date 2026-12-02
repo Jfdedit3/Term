@@ -36,7 +36,7 @@ final class Rootfs {
         List<TarArchiveEntry> links=new ArrayList<>();
         int count=0;
         status.show("Installation Ubuntu 24.04 ARM64…");
-        try(TarArchiveInputStream in=new TarArchiveInputStream(new GZIPInputStream(ctx.getAssets().open("generated/ubuntu.tar.gz")))){
+        try(TarArchiveInputStream in=new TarArchiveInputStream(new GZIPInputStream(ctx.getAssets().open("generated/ubuntu-rootfs.bin", android.content.res.AssetManager.ACCESS_STREAMING)))){
             TarArchiveEntry e;
             byte[] buf=new byte[65536];
             while((e=in.getNextTarEntry())!=null){
